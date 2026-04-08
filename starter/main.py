@@ -196,7 +196,11 @@ class FirstAvailable():
     """
     def select_variable(self, grid):
         # Implement here the first available heuristic
-        pass
+        for i in range(grid.get_width()):
+            for j in range(grid.get_width()):
+                if len(grid.get_cells()[i][j]) > 1:
+                    return (i, j)
+        return None
 
 class MRV():
     """
@@ -204,7 +208,17 @@ class MRV():
     """
     def select_variable(self, grid):
         # Implement here the mrv heuristic
-        pass
+        best_var = None
+        best_size = float('inf')
+
+        for i in range(grid.get_width()):
+            for j in range(grid.get_width()):
+                domain_size = len(grid.get_cells()[i][j])
+                if 1 < domain_size < best_size:
+                    best_size = domain_size
+                    best_var = (i, j)
+
+        return best_var
 
 
 class AC3:
@@ -287,7 +301,14 @@ class AC3:
         already assigned in the initial grid. 
         """
         # Implement here the code for making the CSP arc consistent as a pre-processing step; this method should be called once before search
-        pass
+        Q = set()
+
+        for i in range(grid.get_width()):
+            for j in range(grid.get_width()):
+                if len(grid.get_cells()[i][j]) == 1:
+                    Q.add((i, j))
+
+        return self.consistency(grid, Q)
 
     def consistency(self, grid, Q):
         """
@@ -309,7 +330,37 @@ class AC3:
         partial assignment; the method returns False otherwise. 
         """
         # Implement here the domain-dependent version of AC3.
-        pass
+        while len(Q) > 0:
+            row, column = Q.pop()
+
+            # Safety check
+            if len(grid.get_cells()[row][column]) != 1:
+                continue
+
+            new_singletons = set()
+
+            variables_assigned, failure = self.remove_domain_row(grid, row, column)
+            if failure:
+                return True
+            if variables_assigned is not None:
+                new_singletons.update(variables_assigned)
+
+            variables_assigned, failure = self.remove_domain_column(grid, row, column)
+            if failure:
+                return True
+            if variables_assigned is not None:
+                new_singletons.update(variables_assigned)
+
+            variables_assigned, failure = self.remove_domain_unit(grid, row, column)
+            if failure:
+                return True
+            if variables_assigned is not None:
+                new_singletons.update(variables_assigned)
+
+            for var in new_singletons:
+                Q.add(var)
+
+        return False
 
 class Backtracking:
     """
@@ -321,96 +372,83 @@ class Backtracking:
         Implements backtracking search with inference. 
         """
         # Implemente here the Backtracking search.
-        pass
+        ac3 = AC3()
+
+        # Preprocess once before search starts
+        failure = ac3.pre_process_consistency(grid)
+        if failure:
+            return None
+
+        def backtrack(curr_grid):
+            if curr_grid.is_solved():
+                return curr_grid
+
+            var = var_selector.select_variable(curr_grid)
+            if var is None:
+                return None
+
+            row, column = var
+            domain = curr_grid.get_cells()[row][column]
+
+            for d in domain:
+                if curr_grid.is_value_consistent(d, row, column):
+                    copy_grid = curr_grid.copy()
+                    copy_grid.get_cells()[row][column] = d
+
+                    # Run inference after assigning a value
+                    failure = ac3.consistency(copy_grid, {(row, column)})
+                    if not failure:
+                        result = backtrack(copy_grid)
+                        if result is not None:
+                            return result
+
+            return None
+
+        return backtrack(grid)
 
 
-file = open('tutorial_problem.txt', 'r')
-# file = open('top95.txt', 'r')
+import time
+
+file = open('top95.txt', 'r')
 problems = file.readlines()
 
-for p in problems:
-    # Read problem from string
-    g = Grid()
-    g.read_file(p)
+running_time_mrv = []
+running_time_first_available = []
 
-    ##### Beginning of tutorial code #####
-    # Print the grid on the screen
-    print('Puzzle')
-    g.print()
+for idx, p in enumerate(problems):
+    puzzle = p.strip()
 
-    # # Print the domains of all variables
-    print('Domains of Variables')
-    g.print_domains()
-    print()
+    # MRV run
+    g_mrv = Grid()
+    g_mrv.read_file(puzzle)
 
-    # Iterate over domain values
-    for i in range(g.get_width()):
-        for j in range(g.get_width()):
+    start = time.time()
+    sol_mrv = Backtracking().search(g_mrv, MRV())
+    elapsed_mrv = time.time() - start
+    running_time_mrv.append(elapsed_mrv)
 
-            print('Domain of ', i, j, ': ', g.get_cells()[i][j])
+    # First Available run
+    g_fa = Grid()
+    g_fa.read_file(puzzle)
 
-            for d in g.get_cells()[i][j]:
-                print(d, end=' ')
-            print()
+    start = time.time()
+    sol_fa = Backtracking().search(g_fa, FirstAvailable())
+    elapsed_fa = time.time() - start
+    running_time_first_available.append(elapsed_fa)
 
-    # # Make a copy of a grid
-    copy_g = g.copy()
+    print(f"Puzzle {idx + 1}: MRV={elapsed_mrv:.6f}s, FA={elapsed_fa:.6f}s")
 
-    print('Copy (copy_g): ')
-    copy_g.print()
-    print()
+    # sanity check
+    if sol_mrv is None or not sol_mrv.is_solved():
+        print(f"MRV failed on puzzle {idx + 1}")
+    if sol_fa is None or not sol_fa.is_solved():
+        print(f"FirstAvailable failed on puzzle {idx + 1}")
 
-    print('Original (g): ')
-    g.print()
-    print()
-
-    # # Removing 2 from the domain of the variable in the first row and second column
-    copy_g.get_cells()[0][1] = copy_g.get_cells()[0][1].replace('2', '')
-
-    # # The domain (0, 1) of copy_g shouldn't have 2 (first list, second element)
-    print('copy_g')
-    copy_g.print_domains()
-    print()
-
-    # # The domain of variable g shouldn't have changed though
-    print('g')
-    g.print_domains()
-    print()
-
-    # Instance of AC3 Object
-    ac3 = AC3()
-
-    # Making all variables in the first row arc consistent with (0, 0), whose value is 4
-    variables_assigned, failure = ac3.remove_domain_row(g, 0, 0)
-
-    # The domain of all variables in the first row must not have 4
-    print('Removed all 4s from the first row')
-    g.print_domains()
-
-    # # variables_assigned contains all variables whose domain reduced to size 1 in the remove_domain_row opeation
-    print('Variables that were assigned by remove_domain_row: ', variables_assigned)
-
-    # # failture returns True if any of the variables in the row were reduced to size 0
-    print('Failure: ', failure)
-    print()
-
-    # # Making all variables in the first column arc consistent with (0, 0), whose value is 4
-    variables_assigned, failure = ac3.remove_domain_column(g, 0, 0)
-
-    # # The domain of all variables in the first column must not have 4
-    print('Removed all 4s from the first column')
-    g.print_domains()
-    print()
-
-    # # Making all variables in the first unit arc consistent with (0, 0), whose value is 4
-    variables_assigned, failure = ac3.remove_domain_unit(g, 0, 0)
-
-    # # The domain of all variables in the first column must not have 4
-    print('Removed all 4s from the first unit')
-    g.print_domains()
-    print()
-
-    print('Is the current grid a solution? ', g.is_solved())
-    ##### End of tutorial code #####
-
-
+plotter = PlotResults()
+plotter.plot_results(
+    running_time_mrv,
+    running_time_first_available,
+    "Running Time Backtracking (MRV)",
+    "Running Time Backtracking (FA)",
+    "running_time"
+)
